@@ -9,6 +9,10 @@
 // Calculates z = α * x + y
 __global__ void saxpy(size_t n, float a, float* x, float* y, float* z) {
     // TODO (Warm-up, Task 3): Implement!
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        z[idx] = a * x[idx] + y[idx];
+    }
 }
 
 float get_rand_float() {
@@ -85,27 +89,37 @@ int main(int argc, char* argv[]) {
 
     // TODO (Warm-up, Task 1): Allocate memory for arrays d_x, d_y, and d_z on GPU
     float* d_x, *d_y, *d_z;
+    cudaCheckError(cudaMalloc((void**)&d_x, N * sizeof(float)));
+    cudaCheckError(cudaMalloc((void**)&d_y, N * sizeof(float)));
+    cudaCheckError(cudaMalloc((void**)&d_z, N * sizeof(float)));
 
     // TODO (Warm-up, Task 1): Copy data from host input arrays to device input arrays
+    cudaCheckError(cudaMemcpy(d_x, x, N * sizeof(float), cudaMemcpyHostToDevice));
+    cudaCheckError(cudaMemcpy(d_y, y, N * sizeof(float), cudaMemcpyHostToDevice));
 
     // TODO (Warm-up, Task 2): Set execution configuration parameters
     //      thr_per_blk: number of CUDA threads per grid block
     //      blk_in_grid: number of blocks in grid
-    int thr_per_blk;
-    int blk_in_grid;
+    int thr_per_blk = 256;
+    int blk_in_grid = ceil((float)N / (float)thr_per_blk);
 
     printf("Running kernel...\n");
     cudaCheckError(cudaEventRecord(kernelStart));
 
     // TODO (Warm-up, Task 2): Launch kernel using specified parameters
+    saxpy<<<blk_in_grid, thr_per_blk>>>(N, alpha, d_x, d_y, d_z);
 
     cudaCheckError(cudaGetLastError());
     cudaCheckError(cudaEventRecord(kernelStop));
     cudaCheckError(cudaEventSynchronize(kernelStop));
 
     // TODO (Warm-up, Task 1): Copy data from device output array to host output array
+    cudaCheckError(cudaMemcpy(z, d_z, N * sizeof(float), cudaMemcpyDeviceToHost));
 
     // TODO (Warm-up, Task 1): Free all device memory
+    cudaCheckError(cudaFree(d_x));
+    cudaCheckError(cudaFree(d_y));
+    cudaCheckError(cudaFree(d_z));
 
     // Verify results
     printf("Kernel successfully ran! Checking for correctness...\n");

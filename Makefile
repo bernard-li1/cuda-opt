@@ -29,7 +29,8 @@ endif
 
 check: all
 	@echo "python3 run_tests.py $(CHECK_ARGS)"
-	@bash -c "source ~/cs1390-venv/bin/activate && python3 run_tests.py $(CHECK_ARGS)"
+	@bash -c "source /home/bli116/cs1390/transformers-efficiency-bernard-li1/venv/bin/activate && python3 run_tests.py $(CHECK_ARGS)"
+
 
 clean:
 	rm -f $(EXECS)
