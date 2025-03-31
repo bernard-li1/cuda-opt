@@ -58,7 +58,7 @@ def sgemm_memory_accesses(M: int, K: int, N: int) -> int:
         int: the number of memory accesses the SGEMM kernel performs
     """
     # TODO (Part 1.0): Implement!
-    return 0
+    return 4*(M*K + K*N + 2*M*N)
 
 def sgemm_flops(M: int, K: int, N: int) -> int:
     """
@@ -74,4 +74,4 @@ def sgemm_flops(M: int, K: int, N: int) -> int:
         int: the number of memory accesses the SGEMM kernel performs
     """
     # TODO (Part 1.0): Implement!
-    return 0
+    return 2*M*N*K + 3*M*N
