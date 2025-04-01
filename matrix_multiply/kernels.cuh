@@ -77,6 +77,30 @@ __global__ void sgemm_shared_mem_cache(int M, int K, int N, float alpha, const f
     __shared__ float blockB[BLOCKDIM * BLOCKDIM];
 
     // TODO (Part 1.3): Implement!
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    float sum = 0.0f;
+
+    //assumes K is a multiple of BLOCKDIM. need to add boundary checks for r and c 
+    for (int t = 0; t < K / BLOCKDIM; t++) {
+        // each thread load one entry into shared mem for each input matrix
+        // threadIdx -> idx of thread in block
+        // blockA: at the row, get the rest of K in BLOCKDIM chunks. at (r, t*BLOCKDIM), load 
+        blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = A[r * K + t * BLOCKDIM + threadIdx.x]; // at row r, partition K into BLOCKDIM chunks
+        // blockB: get to a specific row after the existing loaded BLOCKDIM chunks. then get the column val in that row.
+        blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = B[c + (t * BLOCKDIM + threadIdx.y) * N]; // 
+
+        __syncthreads();
+
+        for (int k = 0; k < BLOCKDIM; k++) {
+            sum += blockA[threadIdx.y * BLOCKDIM + k] * blockB[k * BLOCKDIM + threadIdx.x];
+        }
+
+        __syncthreads();
+    }
+    if (r < M && c < N) {
+        C[r * N + c] = alpha * sum + beta * C[r * N + c];
+    }
 }
 
 // -------------------------------------------------------------------------------------
@@ -126,8 +150,8 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
         const uint BLOCKDIM = 32;
 
         // TODO (Part 1.3): Set execution configuration parameters
-        dim3 thr_per_blk;
-        dim3 blk_in_grid;
+        dim3 thr_per_blk(BLOCKDIM, BLOCKDIM);
+        dim3 blk_in_grid(ceil((float)N / (float)thr_per_blk.x), ceil((float)M / (float)thr_per_blk.y));
 
         sgemm_shared_mem_cache<BLOCKDIM><<<blk_in_grid, thr_per_blk>>>(M, K, N, alpha, d_A, d_B, beta, d_C);
     } else if(kernel_num == 4) {
