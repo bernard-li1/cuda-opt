@@ -86,9 +86,9 @@ __global__ void sgemm_shared_mem_cache(int M, int K, int N, float alpha, const f
         // each thread load one entry into shared mem for each input matrix
         // threadIdx -> idx of thread in block
         // blockA: at the row, get the rest of K in BLOCKDIM chunks. at (r, t*BLOCKDIM), load 
-        blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = A[r * K + t * BLOCKDIM + threadIdx.x]; // at row r, partition K into BLOCKDIM chunks
+        blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = A[r * K + t * BLOCKDIM + threadIdx.x]; // at row r, partition K into BLOCKDIM chunks (32 x K piece of A)
         // blockB: get to a specific row after the existing loaded BLOCKDIM chunks. then get the column val in that row.
-        blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = B[c + (t * BLOCKDIM + threadIdx.y) * N]; // 
+        blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = B[c + (t * BLOCKDIM + threadIdx.y) * N]; // at column c, partition K into BLOCKDIM chunks (K x 32 piece of B)
 
         __syncthreads();
 
