@@ -81,24 +81,31 @@ __global__ void sgemm_shared_mem_cache(int M, int K, int N, float alpha, const f
     int r = blockIdx.y * blockDim.y + threadIdx.y;
     float sum = 0.0f;
 
-    //assumes K is a multiple of BLOCKDIM. need to add boundary checks for r and c 
-    for (int t = 0; t < K / BLOCKDIM; t++) {
+    //CANNOT assume K is a multiple of BLOCKDIM
+    for (int t = 0; t < ceil((float)K / (float)BLOCKDIM); t++) {
         // each thread load one entry into shared mem for each input matrix
         // threadIdx -> idx of thread in block
         // blockA: at the row, get the rest of K in BLOCKDIM chunks. at (r, t*BLOCKDIM), load 
-        blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = A[r * K + t * BLOCKDIM + threadIdx.x]; // at row r, partition K into BLOCKDIM chunks (32 x K piece of A)
+        if (r < M && t * BLOCKDIM + threadIdx.x < K) {
+            blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = A[r * K + t * BLOCKDIM + threadIdx.x]; // at row r, partition K into BLOCKDIM chunks (32 x K piece of A)
+        } else {
+            blockA[threadIdx.y * BLOCKDIM + threadIdx.x] = 0.0f; 
+        }
         // blockB: get to a specific row after the existing loaded BLOCKDIM chunks. then get the column val in that row.
-        blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = B[c + (t * BLOCKDIM + threadIdx.y) * N]; // at column c, partition K into BLOCKDIM chunks (K x 32 piece of B)
-
+        if (c < N && t * BLOCKDIM + threadIdx.y < K) {
+            blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = B[c + (t * BLOCKDIM + threadIdx.y) * N]; // at column c, partition K into BLOCKDIM chunks (K x 32 piece of B)
+        } else {
+            blockB[threadIdx.y * BLOCKDIM + threadIdx.x] = 0.0f; 
+        }
         __syncthreads();
 
-        for (int k = 0; k < BLOCKDIM; k++) {
-            sum += blockA[threadIdx.y * BLOCKDIM + k] * blockB[k * BLOCKDIM + threadIdx.x];
+        for (int k = 0; k < BLOCKDIM; k++) { // don't accumulate unwanted extra values into partial sum
+                sum += blockA[threadIdx.y * BLOCKDIM + k] * blockB[k * BLOCKDIM + threadIdx.x];
         }
 
         __syncthreads();
     }
-    if (r < M && c < N) {
+    if (r < M && c < N) { // each thread responsible for one entry in C. to do so, must calculate partial dot product in chunks of BLOCKDIM along K.
         C[r * N + c] = alpha * sum + beta * C[r * N + c];
     }
 }
@@ -126,19 +133,27 @@ sgemm_1D_thread_tiling(int M, int N, int K, float alpha, const float *A,
 
     const int num_threads = (BM * BN) / TM;
 
-    for (int t=0; t < K / BK; t++) {
-        // load A and B into shared mem. each thread loads (BM * BK)/TM entries for A
+    for (int t=0; t < ceil((float)K / (float)BK); t++) {
+        // load A and B into shared mem. each thread loads (BM * BK)/(num_threads) entries for A
         for (int idx = threadIdx.x; idx < BM * BK; idx += num_threads) {
             int a_row = idx / BK;
             int a_col = idx % BK;
             // same logic as prev kernel + also incorporate which row in tile we are at
             // since we are loading more than 1 entry
-            blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+            if (global_tile_row + a_row < M && t * BK + a_col < K) {
+                blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+            } else {
+                blockA[idx] = 0.0f; 
+            }
         }
         for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
             int b_row = idx / BN;
             int b_col = idx % BN;
-            blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+            if (global_tile_col + b_col < N && t * BK + b_row < K) {
+                blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+            } else {
+                blockB[idx] = 0.0f; 
+            }
         }
 
         __syncthreads();
@@ -156,10 +171,12 @@ sgemm_1D_thread_tiling(int M, int N, int K, float alpha, const float *A,
         __syncthreads();
     }
 
-    for (int i = 0; i < TM; i++) {
+    for (int i = 0; i < TM; i++) { 
         int r = global_tile_row + row_in_tile + i;
         int c = global_tile_col + col_in_tile;
-        C[r * N + c] = alpha * sum[i] + beta * C[r * N + c];
+        if (r < M && c < N) {
+            C[r * N + c] = alpha * sum[i] + beta * C[r * N + c];
+        }
     }
 }
 
@@ -189,19 +206,27 @@ sgemm_2D_thread_tiling(int M, int N, int K, float alpha, const float *A,
 
     const int num_threads = (BM * BN) / (TM * TN);
 
-    for (int t=0; t < K / BK; t++) {
+    for (int t=0; t < ceil((float)K / (float)BK); t++) {
         // load A and B into shared mem. each thread loads (BM * BK)/TM entries for A
         for (int idx = threadIdx.x; idx < BM * BK; idx += num_threads) {
             int a_row = idx / BK;
             int a_col = idx % BK;
             // same logic as prev kernel + also incorporate which row in tile we are at
             // since we are loading more than 1 entry
-            blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+            if (global_tile_row + a_row < M && t * BK + a_col < K) {
+                blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+            } else {
+                blockA[idx] = 0.0f; 
+            }
         }
         for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
             int b_row = idx / BN;
             int b_col = idx % BN;
-            blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+            if (global_tile_col + b_col < N && t * BK + b_row < K) {
+                blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+            } else {
+                blockB[idx] = 0.0f; 
+            }
         }
 
         __syncthreads();
@@ -225,7 +250,9 @@ sgemm_2D_thread_tiling(int M, int N, int K, float alpha, const float *A,
         for (int j = 0; j < TN; j++) {
             int r = global_tile_row + row_in_tile + i;
             int c = global_tile_col + col_in_tile + j;
-            C[r * N + c] = alpha * sum[i * TN + j] + beta * C[r * N + c];
+            if (r < M && c < N) {
+                C[r * N + c] = alpha * sum[i * TN + j] + beta * C[r * N + c];
+            }
         }
     }
 }
@@ -262,7 +289,7 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
         const uint TM = 8;
 
         // TODO (Part 1.4): Set execution configuration parameters
-        dim3 blk_in_grid(N / BN, M / BM); // each block computes BM x BN tile of C
+        dim3 blk_in_grid(ceil((float)N / (float)BN), ceil((float)M / (float)BM)); // each block computes BM x BN tile of C
         dim3 thr_per_blk((BM * BN) / TM); // 1D
 
         sgemm_1D_thread_tiling<BM, BN, BK, TM><<<blk_in_grid, thr_per_blk>>>(M, N, K, alpha, d_A, d_B, beta, d_C);
@@ -274,7 +301,7 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
         const uint TN = 8;
 
         // TODO (Part 1.5): Set execution configuration parameters
-        dim3 blk_in_grid(N / BN, M / BM); // each block computes BM x BN tile of C
+        dim3 blk_in_grid(ceil((float)N / (float)BN), ceil((float)M / (float)BM)); // each block computes BM x BN tile of C
         dim3 thr_per_blk((BM * BN) / (TM * TN)); // linear indexing
 
         sgemm_2D_thread_tiling<BM, BN, BK, TM, TN><<<blk_in_grid, thr_per_blk>>>(M, N, K, alpha, d_A, d_B, beta, d_C);
