@@ -73,7 +73,7 @@ __global__ void sgemm_global_coalescing(int M, int K, int N, float alpha, const 
 template <const int BLOCKDIM>
 __global__ void sgemm_shared_mem_cache(int M, int K, int N, float alpha, const float *A,
                                        const float *B, float beta, float *C) {
-    __shared__ float blockA[BLOCKDIM * BLOCKDIM];
+    __shared__ float blockA[BLOCKDIM * BLOCKDIM]; // BLOCKDIM == 32
     __shared__ float blockB[BLOCKDIM * BLOCKDIM];
 
     // TODO (Part 1.3): Implement!
@@ -107,26 +107,127 @@ __global__ void sgemm_shared_mem_cache(int M, int K, int N, float alpha, const f
 // Kernel 4 implementation
 
 template <const int BM, const int BN, const int BK, const int TM>
-__global__ void __launch_bounds__(1024, 1)
+__global__ void 
+__launch_bounds__((BM * BN) / TM, 1)
 sgemm_1D_thread_tiling(int M, int N, int K, float alpha, const float *A, 
                       const float *B, float beta, float *C) {
     __shared__ float blockA[BM * BK];
     __shared__ float blockB[BK * BN];
 
     // TODO (Part 1.4): Implement!
+    int global_tile_row = blockIdx.y * BM; // starting row of tile in C
+    int global_tile_col = blockIdx.x * BN; // starting col of tile in C
+
+    // thread block computes BM x BN tile of C. thread computes TM entries down a column of C
+    int col_in_tile = threadIdx.x % BN;
+    int row_in_tile = (threadIdx.x / BN) * TM; //starting row in tile
+
+    float sum[TM] = {0.0f}; // init all elem to 0.0f
+
+    const int num_threads = (BM * BN) / TM;
+
+    for (int t=0; t < K / BK; t++) {
+        // load A and B into shared mem. each thread loads (BM * BK)/TM entries for A
+        for (int idx = threadIdx.x; idx < BM * BK; idx += num_threads) {
+            int a_row = idx / BK;
+            int a_col = idx % BK;
+            // same logic as prev kernel + also incorporate which row in tile we are at
+            // since we are loading more than 1 entry
+            blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+        }
+        for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
+            int b_row = idx / BN;
+            int b_col = idx % BN;
+            blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+        }
+
+        __syncthreads();
+
+        // compute partial dot product -> each thread computes TM entries down column of C
+        for (int k = 0; k < BK; k++) {
+            float b_val = blockB[col_in_tile + k * BN];
+
+            for (int i = 0; i < TM; i++) {
+                float a_val = blockA[(row_in_tile + i) * BK + k];
+                sum[i] += a_val * b_val;
+            }
+        }
+
+        __syncthreads();
+    }
+
+    for (int i = 0; i < TM; i++) {
+        int r = global_tile_row + row_in_tile + i;
+        int c = global_tile_col + col_in_tile;
+        C[r * N + c] = alpha * sum[i] + beta * C[r * N + c];
+    }
 }
 
 // -------------------------------------------------------------------------------------
 // Kernel 5 implementation
 
 template <const int BM, const int BN, const int BK, const int TM, const int TN>
-__global__ void __launch_bounds__(1024, 1)
+__global__ void 
+__launch_bounds__((BM * BN) / (TM * TN), 1)
 sgemm_2D_thread_tiling(int M, int N, int K, float alpha, const float *A,
                       const float *B, float beta, float *C) {
     __shared__ float blockA[BM * BK];
     __shared__ float blockB[BK * BN];
 
     // TODO (Part 1.5): Implement!
+    int global_tile_row = blockIdx.y * BM; // starting row of tile in C
+    int global_tile_col = blockIdx.x * BN; // starting col of tile in C
+
+    // thread block computes BM x BN tile of C. thread computes TM x TN entries of C
+    // note: (BM / TM) threads in row and (BN / TN) threads in col
+    // thread col group -> threadIdx.x % (BN / TN)
+    int col_in_tile = (threadIdx.x % (BN / TN)) * TN;
+    // thread row group -> threadIdx.x / (BN / TN)
+    int row_in_tile = (threadIdx.x / (BN / TN)) * TM; //starting row in tile
+
+    float sum[TM * TN] = {0.0f}; // init all elem to 0.0f
+
+    const int num_threads = (BM * BN) / (TM * TN);
+
+    for (int t=0; t < K / BK; t++) {
+        // load A and B into shared mem. each thread loads (BM * BK)/TM entries for A
+        for (int idx = threadIdx.x; idx < BM * BK; idx += num_threads) {
+            int a_row = idx / BK;
+            int a_col = idx % BK;
+            // same logic as prev kernel + also incorporate which row in tile we are at
+            // since we are loading more than 1 entry
+            blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
+        }
+        for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
+            int b_row = idx / BN;
+            int b_col = idx % BN;
+            blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
+        }
+
+        __syncthreads();
+
+        // compute partial dot product -> each thread computes TM x TN entries of C
+        for (int k = 0; k < BK; k++) {
+            for (int i = 0; i < TM; i++) {
+                float a_val = blockA[(row_in_tile + i) * BK + k];
+
+                for (int j = 0; j < TN; j++) {
+                    float b_val = blockB[(col_in_tile + j) + k * BN];
+                    sum[i * TN + j] += a_val * b_val;
+                }
+            }
+        }
+
+        __syncthreads();
+    }
+
+    for (int i = 0; i < TM; i++) {
+        for (int j = 0; j < TN; j++) {
+            int r = global_tile_row + row_in_tile + i;
+            int c = global_tile_col + col_in_tile + j;
+            C[r * N + c] = alpha * sum[i * TN + j] + beta * C[r * N + c];
+        }
+    }
 }
 
 // -------------------------------------------------------------------------------------
@@ -161,8 +262,8 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
         const uint TM = 8;
 
         // TODO (Part 1.4): Set execution configuration parameters
-        dim3 blk_in_grid;
-        dim3 thr_per_blk;
+        dim3 blk_in_grid(N / BN, M / BM); // each block computes BM x BN tile of C
+        dim3 thr_per_blk((BM * BN) / TM); // 1D
 
         sgemm_1D_thread_tiling<BM, BN, BK, TM><<<blk_in_grid, thr_per_blk>>>(M, N, K, alpha, d_A, d_B, beta, d_C);
     } else if(kernel_num == 5) {
@@ -173,8 +274,8 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
         const uint TN = 8;
 
         // TODO (Part 1.5): Set execution configuration parameters
-        dim3 blk_in_grid;
-        dim3 thr_per_blk;
+        dim3 blk_in_grid(N / BN, M / BM); // each block computes BM x BN tile of C
+        dim3 thr_per_blk((BM * BN) / (TM * TN)); // linear indexing
 
         sgemm_2D_thread_tiling<BM, BN, BK, TM, TN><<<blk_in_grid, thr_per_blk>>>(M, N, K, alpha, d_A, d_B, beta, d_C);
     } else {
