@@ -140,20 +140,20 @@ sgemm_1D_thread_tiling(int M, int N, int K, float alpha, const float *A,
             int a_col = idx % BK;
             // same logic as prev kernel + also incorporate which row in tile we are at
             // since we are loading more than 1 entry
+            float val = 0.0f;
             if (global_tile_row + a_row < M && t * BK + a_col < K) {
-                blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
-            } else {
-                blockA[idx] = 0.0f; 
+                val = A[(global_tile_row + a_row) * K + t * BK + a_col];
             }
+            blockA[idx] = val; 
         }
         for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
             int b_row = idx / BN;
             int b_col = idx % BN;
+            float val = 0.0f;
             if (global_tile_col + b_col < N && t * BK + b_row < K) {
-                blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
-            } else {
-                blockB[idx] = 0.0f; 
+                val = B[global_tile_col + b_col + (t * BK + b_row) * N];
             }
+            blockB[idx] = val;
         }
 
         __syncthreads();
@@ -213,20 +213,20 @@ sgemm_2D_thread_tiling(int M, int N, int K, float alpha, const float *A,
             int a_col = idx % BK;
             // same logic as prev kernel + also incorporate which row in tile we are at
             // since we are loading more than 1 entry
+            float val = 0.0f;
             if (global_tile_row + a_row < M && t * BK + a_col < K) {
-                blockA[idx] = A[(global_tile_row + a_row) * K + t * BK + a_col];
-            } else {
-                blockA[idx] = 0.0f; 
+               val = A[(global_tile_row + a_row) * K + t * BK + a_col];
             }
+            blockA[idx] = val;
         }
         for (int idx = threadIdx.x; idx < BK * BN; idx += num_threads) {
             int b_row = idx / BN;
             int b_col = idx % BN;
+            float val = 0.0f;
             if (global_tile_col + b_col < N && t * BK + b_row < K) {
-                blockB[idx] = B[global_tile_col + b_col + (t * BK + b_row) * N];
-            } else {
-                blockB[idx] = 0.0f; 
+                val = B[global_tile_col + b_col + (t * BK + b_row) * N];
             }
+            blockB[idx] = val;
         }
 
         __syncthreads();
@@ -311,4 +311,4 @@ inline void launch_kernel(long kernel_num, int M, int K, int N, float alpha,
     }
 }
 
-#endif // KERNELS
+#endif // KERNELS 
