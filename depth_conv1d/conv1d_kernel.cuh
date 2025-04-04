@@ -89,7 +89,7 @@ conv1d_kernel(const float* __restrict__ u, const float* __restrict__ filter,
 #pragma unroll // TD and TL are known small constants
     for (int j = 0; j < TD; j++) {
         int global_d = block_D_start + thread_D_start + j;
-// #pragma unroll
+// #pragma unroll. commented out for same reasoning as above code comment
         for (int i=0; i < TL; i ++) {
             int global_l = block_L_start + thread_L_start + i;
             if (global_d < D && global_l < L) {
