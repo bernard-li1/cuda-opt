@@ -7,8 +7,8 @@ template <const int BL, const int BD, const int TL, const int TD>
 // each thread block calculates BL entries. each thread calculates TL entries.
 __global__ void 
 // __launch_bounds__((BL * BD) / (TL * TD), 1)
-conv1d_kernel(const float* u, const float* filter,
-                              const float* bias, float* out,
+conv1d_kernel(const float* __restrict__ u, const float* __restrict__ filter,
+                              const float* __restrict__ bias, float* __restrict__ out,
                               int B, int L, int D, int K) {
     __shared__ float blockL[BD * (BL + MAX_K - 1)];
     __shared__ float blockFilter[BD * MAX_K];
@@ -75,9 +75,7 @@ conv1d_kernel(const float* u, const float* filter,
             int l_in_block = thread_L_start + i + k;
             for (int j=0; j < TD; j++) {
                 int d_in_block = thread_D_start + j;
-                if ((block_L_start + thread_L_start + i) < L && (block_D_start + d_in_block) < D) {
-                    sum[i * TD + j] += blockL[d_in_block * input_seqLen + l_in_block] * blockFilter[d_in_block * K + k];
-                }
+                sum[i * TD + j] += blockL[d_in_block * input_seqLen + l_in_block] * blockFilter[d_in_block * K + k];
             }
         }
     }
@@ -88,12 +86,10 @@ conv1d_kernel(const float* u, const float* filter,
 #pragma unroll
     for (int j = 0; j < TD; j++) {
         int global_d = block_D_start + thread_D_start + j;
-        if (global_d < D) {
-            for (int i=0; i < TL; i ++) {
-                int global_l = block_L_start + thread_L_start + i;
-                if (global_l < L) {
-                    out[b*D*L + global_d*L + global_l] = sum[i*TD + j] + blockBias[thread_D_start + j];
-                }
+        for (int i=0; i < TL; i ++) {
+            int global_l = block_L_start + thread_L_start + i;
+            if (global_d < D && global_l < L) {
+                out[b*D*L + global_d*L + global_l] = sum[i*TD + j] + blockBias[thread_D_start + j];
             }
         }
     }
@@ -106,10 +102,10 @@ inline void launch_kernel(const float* u, const float* filter,
                           uint B, uint L, uint D, uint K) {
     // TODO (Part 2.2): Set execution configuration parameters
     // const int blockSize = 128;
-    const uint BL = 32; //32 threads per blk: 1.3,1.2,1.4,1.3
-    const uint BD = 32; //32
-    const uint TL = 4; //4
-    const uint TD = 2; //2
+    const uint BL = 32; 
+    const uint BD = 32; 
+    const uint TL = 4; 
+    const uint TD = 2;
     dim3 blockDims(BL / TL, BD / TD); 
     // grid dim: chunk the seq length, with 1 block per channel and 1 block per batch
     dim3 gridDims(ceil((float)L / (float)BL), ceil((float)D / (float)BD), B);
