@@ -4,9 +4,11 @@
 const int MAX_K = 5;
 
 template <const int BL, const int BD, const int TL, const int TD>
-// each thread block calculates BL entries. each thread calculates TL entries.
+// each thread block calculates BL entries. each thread calculates TL entries. 
 __global__ void 
 // __launch_bounds__((BL * BD) / (TL * TD), 1)
+// can use const __restrict__ to automatically use read-only data cache (texture memory)
+// __restrict__ tells compiler that any data written to through that pointer is not read by any other pointer with restrict property -> prevents pointer alias checking
 conv1d_kernel(const float* __restrict__ u, const float* __restrict__ filter,
                               const float* __restrict__ bias, float* __restrict__ out,
                               int B, int L, int D, int K) {
@@ -68,11 +70,12 @@ conv1d_kernel(const float* __restrict__ u, const float* __restrict__ filter,
     __syncthreads();
 
     //compute TL x TD 1D convolutions
-    // unroll filter loop since K is small
-#pragma unroll
+    // unroll filter loop since K,TL,TD are small
+#pragma unroll // increases register usage. already a lot of threads running, so not unrolling TL and TD loops which are already small. avoid register spilling. 
     for (int k=0; k<K; k++) {
         for (int i=0; i < TL; i++) {
             int l_in_block = thread_L_start + i + k;
+// #pragma unroll
             for (int j=0; j < TD; j++) {
                 int d_in_block = thread_D_start + j;
                 sum[i * TD + j] += blockL[d_in_block * input_seqLen + l_in_block] * blockFilter[d_in_block * K + k];
@@ -83,9 +86,10 @@ conv1d_kernel(const float* __restrict__ u, const float* __restrict__ filter,
     // dont need another syncthreads here bc not loading in data again
     
     // write results and add bias
-#pragma unroll
+#pragma unroll // TD and TL are known small constants
     for (int j = 0; j < TD; j++) {
         int global_d = block_D_start + thread_D_start + j;
+// #pragma unroll
         for (int i=0; i < TL; i ++) {
             int global_l = block_L_start + thread_L_start + i;
             if (global_d < D && global_l < L) {
